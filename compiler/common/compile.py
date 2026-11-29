@@ -10,7 +10,7 @@ import time
 
 import torch
 
-from compiler.common.artifacts import require, sha256
+from compiler.common.artifacts import is_fresh_output_dir, require, sha256
 from compiler.common.metadata import (
     ENTRY_KINDS,
     METADATA_FILE,
@@ -224,15 +224,10 @@ def compile_shared(
     recorded in metadata.json. Only the completed directory is exposed to readers.
     """
     directory = Path(directory)
-
-    def check_destination():
-        require(
-            not directory.is_symlink()
-            and (not directory.exists() or directory.is_dir() and not any(directory.iterdir())),
-            f"Refusing to overwrite output directory: {directory}",
-        )
-
-    check_destination()
+    require(
+        is_fresh_output_dir(directory),
+        f"Refusing to overwrite output directory: {directory}",
+    )
     directory.parent.mkdir(parents=True, exist_ok=True)
     pool = SharedWeightPool(identity)
     with tempfile.TemporaryDirectory(
@@ -273,6 +268,5 @@ def compile_shared(
             # Isolated operator/CPU fixtures do not describe a full model.
             bundle_metadata = dict(bundle_metadata, entries=entries, shared_weights=contract)
         (staging / METADATA_FILE).write_text(json.dumps(bundle_metadata, indent=2) + "\n")
-        check_destination()
         os.replace(staging, directory)
     return contract

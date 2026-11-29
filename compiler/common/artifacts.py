@@ -28,6 +28,14 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def is_fresh_output_dir(path):
+    """Return whether path is absent or an existing empty non-symlink directory."""
+    path = Path(path)
+    return not path.is_symlink() and (
+        not path.exists() or (path.is_dir() and not any(path.iterdir()))
+    )
+
+
 def sha256(path):
     with Path(path).open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()

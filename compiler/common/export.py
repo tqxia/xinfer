@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from compiler.common.artifacts import read_json
+from compiler.common.artifacts import is_fresh_output_dir, read_json
 from compiler.common.context import model_context_limit, resolve_context_length
 
 
@@ -26,7 +26,7 @@ def export_parser(description, *, model_dir, output):
 
 def prepare_export(model_dir, output, max_context_length, max_prefill):
     """Reject invalid requests and report capacity before loading GPU weights."""
-    if output.is_symlink() or (output.exists() and (not output.is_dir() or any(output.iterdir()))):
+    if not is_fresh_output_dir(output):
         raise ExportInputError(f"Output must be a new or empty directory: {output}")
     try:
         context_config = read_json(model_dir / "config.json")

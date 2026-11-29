@@ -23,6 +23,7 @@ from compiler.common.compile import (
     _capture_constants,
     _linking_environment,
     compile_package,
+    compile_shared,
 )
 
 
@@ -236,6 +237,56 @@ class PackagePreflight(unittest.TestCase):
         self.assertIs(by_runtime_name["const_a"], first)
         self.assertIs(by_runtime_name["const_a_1"], second)
         self.assertIs(by_name["const_a"], first)
+
+    def test_compile_shared_refuses_destination_populated_mid_compile(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "empty-target"
+            target.mkdir()
+            for kind in ("populated_dir", "regular_file", "symlink", "dangling_symlink"):
+                with self.subTest(kind=kind):
+                    destination = root / f"bundle-{kind}"
+                    before = set(root.iterdir())
+
+                    def populate_destination(entry_kind, *_args, **_kwargs):
+                        if entry_kind == "prefill":
+                            if kind == "populated_dir":
+                                destination.mkdir()
+                                (destination / "keep.txt").write_text("preserve")
+                            elif kind == "regular_file":
+                                destination.write_text("preserve")
+                            elif kind == "symlink":
+                                destination.symlink_to(target, target_is_directory=True)
+                            else:
+                                destination.symlink_to(root / "missing-target")
+                        return dict(bytes=1, sha256="0" * 64)
+
+                    with (
+                        patch(
+                            "compiler.common.compile._compile_entry",
+                            side_effect=populate_destination,
+                        ),
+                        patch(
+                            "compiler.common.compile.SharedWeightPool.save",
+                            return_value=dict(identity="0" * 64, bytes=1, sha256="0" * 64),
+                        ),
+                        self.assertRaises(OSError),
+                    ):
+                        compile_shared(
+                            destination,
+                            lambda *_: None,
+                            identity=dict(model="test"),
+                            inductor_configs={},
+                        )
+
+                    self.assertEqual(set(root.iterdir()) - before, {destination})
+                    if kind == "populated_dir":
+                        self.assertEqual((destination / "keep.txt").read_text(), "preserve")
+                    elif kind == "regular_file":
+                        self.assertEqual(destination.read_text(), "preserve")
+                    else:
+                        self.assertTrue(destination.is_symlink())
+                        self.assertEqual(list(target.iterdir()), [])
 
 
 @unittest.skipUnless(
