@@ -6,6 +6,7 @@
 
 pub mod actor;
 pub mod config;
+pub mod metrics;
 pub mod sampler;
 pub mod scheduler;
 pub mod tokenizer;
@@ -13,6 +14,7 @@ pub mod types;
 
 pub use actor::{Engine, EngineHandle};
 pub use config::{EngineConfig, ResolvedEngineConfig};
+pub use metrics::{EngineMetrics, EngineMetricsSnapshot};
 pub use sampler::{sample_batch, RequestRng, SampleRow};
 pub use scheduler::{BatchBackend, PendingRequest, Scheduler, SessionBackend};
 pub use tokenizer::{BundleTokenizer, StreamDecoder, StreamStep};

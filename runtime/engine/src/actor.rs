@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use xinfer_runtime::{require_kind, Error, ErrorKind, Model, Result};
 
 use crate::config::EngineConfig;
+use crate::metrics::{EngineMetrics, EngineMetricsSnapshot};
 use crate::scheduler::{BatchBackend, PendingRequest, Scheduler, SessionBackend};
 use crate::tokenizer::BundleTokenizer;
 use crate::types::{ChatMessage, GenerateEvent, GenerateOptions, GenerateRequest, ModelInfo};
@@ -26,6 +27,7 @@ pub(crate) enum Command {
 struct StartupInfo {
     model_info: ModelInfo,
     tokenizer: Arc<BundleTokenizer>,
+    metrics: Arc<EngineMetrics>,
 }
 
 /// Cloneable, thread-safe handle to a running inference engine.
@@ -34,6 +36,7 @@ pub struct EngineHandle {
     cmd_tx: mpsc::Sender<Command>,
     model_info: Arc<ModelInfo>,
     tokenizer: Arc<BundleTokenizer>,
+    metrics: Arc<EngineMetrics>,
     ready: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
 }
@@ -51,6 +54,10 @@ impl EngineHandle {
         self.ready.load(Ordering::Acquire)
             && !self.shutdown.load(Ordering::Acquire)
             && !self.cmd_tx.is_closed()
+    }
+
+    pub fn metrics(&self) -> EngineMetricsSnapshot {
+        self.metrics.snapshot()
     }
 
     /// Tokenizes `prompt` on the caller's thread and submits a completion request to the GPU actor.
@@ -231,6 +238,7 @@ impl Engine {
             cmd_tx,
             model_info: Arc::new(startup.model_info),
             tokenizer: startup.tokenizer,
+            metrics: startup.metrics,
             ready,
             shutdown,
         };
@@ -287,10 +295,12 @@ fn init_actor(
         default_eos,
         resolved,
     );
+    let metrics = Arc::clone(scheduler.metrics());
     Ok((
         StartupInfo {
             model_info,
             tokenizer,
+            metrics,
         },
         scheduler,
     ))

@@ -715,3 +715,39 @@ fn chat_message_deserializes_string_parts_and_null() {
     );
     assert!(unsupported.is_err());
 }
+
+#[test]
+fn scheduler_metrics_track_steps_tokens_and_holes() {
+    // 3 slots: slot 0 runs 5 tokens, slot 1 runs 1 token (creates interior hole), slot 2 runs 5 tokens.
+    let backend = MockBackend::new(3, 128, 16);
+    let mut sched = Scheduler::new(backend, None, vec![999], test_config(3, 16, 1));
+    let (r0, rx0) = make_req(vec![10, 11], 5);
+    let (r1, rx1) = make_req(vec![20, 21], 1);
+    let (r2, rx2) = make_req(vec![30, 31], 5);
+    let (r3, rx3) = make_req(vec![40, 41], 2);
+    sched.submit(r0).unwrap();
+    sched.submit(r1).unwrap();
+    sched.submit(r2).unwrap();
+    sched.submit(r3).unwrap();
+    drop(rx3);
+
+    assert_eq!(sched.metrics().snapshot().queued_requests, 4);
+
+    while sched.has_work() {
+        sched.step().unwrap();
+    }
+    let _ = collect_events(rx0);
+    let _ = collect_events(rx1);
+    let _ = collect_events(rx2);
+
+    let snap = sched.metrics().snapshot();
+    assert_eq!(snap.active_slots, 0);
+    assert_eq!(snap.queued_requests, 0);
+    assert_eq!(snap.requests_completed, 3);
+    assert_eq!(snap.prefill_steps_total, 3);
+    assert_eq!(snap.prefill_tokens_total, 6);
+    assert_eq!(snap.completion_tokens_total, 11);
+    // Slot 1 finishes on prefill while slots 0 and 2 decode across span=3 -> span > active.
+    assert!(snap.decode_steps_total > 0);
+    assert!(snap.decode_span_rows_total > snap.decode_active_rows_total);
+}

@@ -18,7 +18,8 @@ use axum::{Json, Router};
 use futures_util::stream;
 use tokio::sync::mpsc;
 use xinfer_engine::{
-    ChatMessage, EngineHandle, FinishReason, GenerateEvent, GenerateOptions, ModelInfo, Usage,
+    ChatMessage, EngineHandle, EngineMetricsSnapshot, FinishReason, GenerateEvent, GenerateOptions,
+    ModelInfo, Usage,
 };
 use xinfer_runtime::Result;
 
@@ -34,6 +35,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub trait ServingBackend: Send + Sync + 'static {
     fn model_info(&self) -> &ModelInfo;
     fn is_ready(&self) -> bool;
+    fn metrics(&self) -> EngineMetricsSnapshot;
     fn submit_completion<'a>(
         &'a self,
         prompt: &'a str,
@@ -54,6 +56,10 @@ impl ServingBackend for EngineHandle {
 
     fn is_ready(&self) -> bool {
         EngineHandle::is_ready(self)
+    }
+
+    fn metrics(&self) -> EngineMetricsSnapshot {
+        EngineHandle::metrics(self)
     }
 
     fn submit_completion<'a>(
@@ -99,8 +105,8 @@ fn unix_timestamp() -> u64 {
         .unwrap_or(0)
 }
 
-/// Builds the minimal v1 HTTP router (`/health`, `/ready`, `/v1/models`,
-/// `/v1/completions`, `/v1/chat/completions`).
+/// Builds the minimal v1 HTTP router (`/health`, `/ready`, `/metrics`,
+/// `/v1/models`, `/v1/completions`, `/v1/chat/completions`).
 pub fn build_router(backend: Arc<dyn ServingBackend>) -> Router {
     let state = Arc::new(AppState {
         backend,
@@ -110,6 +116,7 @@ pub fn build_router(backend: Arc<dyn ServingBackend>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/ready", get(ready))
+        .route("/metrics", get(metrics))
         .route("/v1/models", get(list_models))
         .route("/v1/completions", post(completions))
         .route("/v1/chat/completions", post(chat_completions))
@@ -126,6 +133,10 @@ async fn ready(State(state): State<Arc<AppState>>) -> Response {
     } else {
         ApiError::service_unavailable("Engine is not ready").into_response()
     }
+}
+
+async fn metrics(State(state): State<Arc<AppState>>) -> Json<EngineMetricsSnapshot> {
+    Json(state.backend.metrics())
 }
 
 async fn list_models(State(state): State<Arc<AppState>>) -> Json<ModelListResponse> {
@@ -171,6 +182,7 @@ async fn collect_all(
 
 enum CompletionSseState {
     Streaming(mpsc::UnboundedReceiver<GenerateEvent>),
+    EmitUsage(Usage),
     EmitDone,
     Closed,
 }
@@ -178,6 +190,7 @@ enum CompletionSseState {
 enum ChatSseState {
     EmitRole(mpsc::UnboundedReceiver<GenerateEvent>),
     Streaming(mpsc::UnboundedReceiver<GenerateEvent>),
+    EmitUsage(Usage),
     EmitDone,
     Closed,
 }
@@ -229,12 +242,31 @@ async fn completions(
         .into_response());
     }
 
+    let include_usage = req
+        .stream_options
+        .as_ref()
+        .is_some_and(|opts| opts.include_usage);
     let sse_stream = stream::unfold(CompletionSseState::Streaming(rx), move |state| {
         let id = id.clone();
         let model = model.clone();
         async move {
             match state {
                 CompletionSseState::Closed => None,
+                CompletionSseState::EmitUsage(usage) => {
+                    let payload = serde_json::to_string(&CompletionResponse {
+                        id,
+                        object: "text_completion",
+                        created,
+                        model,
+                        choices: Vec::new(),
+                        usage: Some(UsageResponse::from(usage)),
+                    })
+                    .unwrap_or_default();
+                    Some((
+                        Ok::<Event, Infallible>(Event::default().data(payload)),
+                        CompletionSseState::EmitDone,
+                    ))
+                }
                 CompletionSseState::EmitDone => Some((
                     Ok::<Event, Infallible>(Event::default().data("[DONE]")),
                     CompletionSseState::Closed,
@@ -261,7 +293,7 @@ async fn completions(
                                 CompletionSseState::Streaming(rx),
                             ));
                         }
-                        Some(GenerateEvent::Finished { reason, .. }) => {
+                        Some(GenerateEvent::Finished { reason, usage }) => {
                             let payload = serde_json::to_string(&CompletionResponse {
                                 id,
                                 object: "text_completion",
@@ -275,9 +307,14 @@ async fn completions(
                                 usage: None,
                             })
                             .unwrap_or_default();
+                            let next = if include_usage {
+                                CompletionSseState::EmitUsage(usage)
+                            } else {
+                                CompletionSseState::EmitDone
+                            };
                             return Some((
                                 Ok::<Event, Infallible>(Event::default().data(payload)),
-                                CompletionSseState::EmitDone,
+                                next,
                             ));
                         }
                         Some(GenerateEvent::Error(err)) => {
@@ -353,6 +390,10 @@ async fn chat_completions(
         .into_response());
     }
 
+    let include_usage = req
+        .stream_options
+        .as_ref()
+        .is_some_and(|opts| opts.include_usage);
     let sse_stream = stream::unfold(ChatSseState::EmitRole(rx), move |state| {
         let id = id.clone();
         let model = model.clone();
@@ -373,11 +414,27 @@ async fn chat_completions(
                             },
                             finish_reason: None,
                         }],
+                        usage: None,
                     })
                     .unwrap_or_default();
                     Some((
                         Ok::<Event, Infallible>(Event::default().data(payload)),
                         ChatSseState::Streaming(rx),
+                    ))
+                }
+                ChatSseState::EmitUsage(usage) => {
+                    let payload = serde_json::to_string(&ChatCompletionChunk {
+                        id,
+                        object: "chat.completion.chunk",
+                        created,
+                        model,
+                        choices: Vec::new(),
+                        usage: Some(UsageResponse::from(usage)),
+                    })
+                    .unwrap_or_default();
+                    Some((
+                        Ok::<Event, Infallible>(Event::default().data(payload)),
+                        ChatSseState::EmitDone,
                     ))
                 }
                 ChatSseState::EmitDone => Some((
@@ -401,6 +458,7 @@ async fn chat_completions(
                                     },
                                     finish_reason: None,
                                 }],
+                                usage: None,
                             })
                             .unwrap_or_default();
                             return Some((
@@ -408,7 +466,7 @@ async fn chat_completions(
                                 ChatSseState::Streaming(rx),
                             ));
                         }
-                        Some(GenerateEvent::Finished { reason, .. }) => {
+                        Some(GenerateEvent::Finished { reason, usage }) => {
                             let payload = serde_json::to_string(&ChatCompletionChunk {
                                 id,
                                 object: "chat.completion.chunk",
@@ -422,11 +480,17 @@ async fn chat_completions(
                                     },
                                     finish_reason: Some(reason.as_openai_str()),
                                 }],
+                                usage: None,
                             })
                             .unwrap_or_default();
+                            let next = if include_usage {
+                                ChatSseState::EmitUsage(usage)
+                            } else {
+                                ChatSseState::EmitDone
+                            };
                             return Some((
                                 Ok::<Event, Infallible>(Event::default().data(payload)),
-                                ChatSseState::EmitDone,
+                                next,
                             ));
                         }
                         Some(GenerateEvent::Error(err)) => {

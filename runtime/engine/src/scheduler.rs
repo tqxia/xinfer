@@ -2,12 +2,18 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Instant;
 
 use tokio::sync::mpsc;
 use xinfer_runtime::{require_kind, Error, ErrorKind, Result, Session, Tensor};
 
 use crate::config::ResolvedEngineConfig;
+use crate::metrics::EngineMetrics;
 use crate::sampler::{sample_batch as gpu_sample_batch, RequestRng, SampleRow};
+
+fn elapsed_ns(start: Instant) -> u64 {
+    start.elapsed().as_nanos().min(u64::MAX as u128) as u64
+}
 use crate::tokenizer::{BundleTokenizer, StreamDecoder, StreamStep};
 use crate::types::{FinishReason, GenerateEvent, GenerateRequest, Usage};
 
@@ -109,6 +115,7 @@ pub struct Scheduler<B: BatchBackend> {
     tokenizer: Option<Arc<BundleTokenizer>>,
     default_eos: Vec<i64>,
     config: ResolvedEngineConfig,
+    metrics: Arc<EngineMetrics>,
     slots: Vec<Option<SlotEntry>>,
     ever_used: Vec<bool>,
     queue: VecDeque<PendingRequest>,
@@ -123,11 +130,13 @@ impl<B: BatchBackend> Scheduler<B> {
         config: ResolvedEngineConfig,
     ) -> Self {
         let num_slots = backend.allocated_batch_size();
+        let metrics = Arc::new(EngineMetrics::default());
         Self {
             backend,
             tokenizer,
             default_eos,
             config,
+            metrics,
             slots: (0..num_slots).map(|_| None).collect(),
             ever_used: vec![false; num_slots],
             queue: VecDeque::new(),
@@ -137,6 +146,15 @@ impl<B: BatchBackend> Scheduler<B> {
 
     pub fn backend(&self) -> &B {
         &self.backend
+    }
+
+    pub fn metrics(&self) -> &Arc<EngineMetrics> {
+        &self.metrics
+    }
+
+    fn sync_gauges(&self) {
+        self.metrics
+            .set_gauges(self.active_slots(), self.queue.len());
     }
 
     pub fn has_work(&self) -> bool {
@@ -191,6 +209,7 @@ impl<B: BatchBackend> Scheduler<B> {
         )?;
 
         self.queue.push_back(pending);
+        self.sync_gauges();
         Ok(())
     }
 
@@ -204,6 +223,7 @@ impl<B: BatchBackend> Scheduler<B> {
                 let _ = entry.tx.send(GenerateEvent::Error(Error::new(message)));
             }
         }
+        self.sync_gauges();
     }
 
     /// Runs one scheduler iteration: reaps cancelled streams, admits queued requests into the
@@ -251,20 +271,31 @@ impl<B: BatchBackend> Scheduler<B> {
     }
 
     fn reap_cancelled(&mut self) {
+        let mut changed = false;
+        let queued_before = self.queue.len();
         self.queue.retain(|pending| !pending.tx.is_closed());
+        if self.queue.len() != queued_before {
+            changed = true;
+        }
         for slot in &mut self.slots {
             if slot.as_ref().is_some_and(|entry| entry.tx.is_closed()) {
                 *slot = None;
+                changed = true;
             }
+        }
+        if changed {
+            self.sync_gauges();
         }
     }
 
     fn admit_waiting(&mut self) {
+        let mut changed = false;
         while !self.queue.is_empty() {
             let Some(free_slot) = self.slots.iter().position(Option::is_none) else {
                 break;
             };
             let pending = self.queue.pop_front().unwrap();
+            changed = true;
             if pending.tx.is_closed() {
                 continue;
             }
@@ -298,9 +329,13 @@ impl<B: BatchBackend> Scheduler<B> {
                 tx: pending.tx,
             });
         }
+        if changed {
+            self.sync_gauges();
+        }
     }
 
     fn run_prefill_chunk(&mut self, slot: usize) -> Result<()> {
+        let start = Instant::now();
         let (chunk, needs_reset, is_final) = {
             let entry = self.slots[slot].as_ref().unwrap();
             let SlotPhase::Prefilling {
@@ -338,6 +373,8 @@ impl<B: BatchBackend> Scheduler<B> {
                 *offset += chunk.len();
                 *flag = false;
             }
+            self.metrics
+                .record_prefill_step(chunk.len(), elapsed_ns(start));
             return Ok(());
         }
 
@@ -347,10 +384,13 @@ impl<B: BatchBackend> Scheduler<B> {
         };
         let sampled = self.backend.sample_batch(&logits, &[sample_row], &[true])?;
         self.consume_sampled_token(slot, sampled[0]);
+        self.metrics
+            .record_prefill_step(chunk.len(), elapsed_ns(start));
         Ok(())
     }
 
     fn run_decode_batch(&mut self) -> Result<()> {
+        let start = Instant::now();
         let mut first_slot: Option<usize> = None;
         let mut last_slot: usize = 0;
         for (idx, slot) in self.slots.iter().enumerate() {
@@ -374,6 +414,7 @@ impl<B: BatchBackend> Scheduler<B> {
 
         let mut token_storage: Vec<[i64; 1]> = vec![[0]; span];
         let mut active: Vec<bool> = vec![false; span];
+        let mut active_count = 0usize;
         let mut sample_rows: Vec<SampleRow> = vec![
             SampleRow {
                 temperature: 0.0,
@@ -390,6 +431,7 @@ impl<B: BatchBackend> Scheduler<B> {
                 if let SlotPhase::Decoding { next_token } = entry.phase {
                     token_storage[offset][0] = next_token;
                     active[offset] = true;
+                    active_count += 1;
                     sample_rows[offset] =
                         SampleRow::from_params(&entry.request.sampling, &mut entry.rng);
                 }
@@ -414,13 +456,17 @@ impl<B: BatchBackend> Scheduler<B> {
                 self.consume_sampled_token(first + offset, sampled[offset]);
             }
         }
+        self.metrics
+            .record_decode_step(active_count, span, elapsed_ns(start));
         Ok(())
     }
 
     fn consume_sampled_token(&mut self, slot: usize, token_id: i64) {
         let mut retire = false;
+        let mut completed = false;
         let entry = self.slots[slot].as_mut().unwrap();
         entry.generated += 1;
+        self.metrics.record_completion_token();
 
         let hit_eos = entry.eos_ids.contains(&token_id);
         let hit_limit = entry.generated >= entry.request.max_tokens;
@@ -442,6 +488,7 @@ impl<B: BatchBackend> Scheduler<B> {
                         reason: FinishReason::Stop,
                         usage,
                     });
+                    completed = true;
                 }
                 Err(err) => {
                     let _ = entry.tx.send(GenerateEvent::Error(err));
@@ -462,6 +509,7 @@ impl<B: BatchBackend> Scheduler<B> {
                         reason: FinishReason::Stop,
                         usage,
                     });
+                    completed = true;
                     retire = true;
                 }
                 Ok(StreamStep::Continue(mut text)) => {
@@ -476,6 +524,7 @@ impl<B: BatchBackend> Scheduler<B> {
                                     reason: FinishReason::Stop,
                                     usage,
                                 });
+                                completed = true;
                             }
                             Ok(StreamStep::Continue(tail)) => {
                                 text.push_str(&tail);
@@ -484,6 +533,7 @@ impl<B: BatchBackend> Scheduler<B> {
                                     reason: FinishReason::Length,
                                     usage,
                                 });
+                                completed = true;
                             }
                             Err(err) => {
                                 let _ = entry.tx.send(GenerateEvent::Error(err));
@@ -507,6 +557,10 @@ impl<B: BatchBackend> Scheduler<B> {
 
         if retire {
             self.slots[slot] = None;
+            if completed {
+                self.metrics.record_completed();
+            }
+            self.sync_gauges();
         }
     }
 }

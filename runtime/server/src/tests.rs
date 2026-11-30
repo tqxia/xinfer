@@ -4,7 +4,10 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
-use xinfer_engine::{ChatMessage, FinishReason, GenerateEvent, GenerateOptions, ModelInfo, Usage};
+use xinfer_engine::{
+    ChatMessage, EngineMetricsSnapshot, FinishReason, GenerateEvent, GenerateOptions, ModelInfo,
+    Usage,
+};
 use xinfer_runtime::{Error, ModelType, Result};
 
 use crate::{build_router, BoxFuture, ServingBackend};
@@ -52,6 +55,17 @@ impl ServingBackend for MockBackend {
 
     fn is_ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
+    }
+
+    fn metrics(&self) -> EngineMetricsSnapshot {
+        EngineMetricsSnapshot {
+            active_slots: 1,
+            queued_requests: 2,
+            decode_steps_total: 10,
+            decode_active_rows_total: 25,
+            decode_span_rows_total: 30,
+            ..Default::default()
+        }
     }
 
     fn submit_completion<'a>(
@@ -373,5 +387,99 @@ async fn sse_completions_single_done_and_midstream_errors() {
     assert!(body.contains("service_unavailable"));
     assert!(body.contains("draining"));
     assert!(!body.contains("[DONE]"));
+    server.abort();
+}
+
+#[tokio::test]
+async fn metrics_endpoint_and_sse_include_usage() {
+    let mock = Arc::new(MockBackend::new());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, build_router(mock)).await.unwrap();
+    });
+
+    // GET /metrics returns JSON snapshot.
+    let (code, body) = send_http(
+        addr,
+        "GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(code, 200);
+    let metrics: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(metrics["active_slots"], 1);
+    assert_eq!(metrics["queued_requests"], 2);
+    assert_eq!(metrics["decode_steps_total"], 10);
+    assert_eq!(metrics["decode_active_rows_total"], 25);
+    assert_eq!(metrics["decode_span_rows_total"], 30);
+
+    // /v1/completions streaming with stream_options.include_usage=true emits final usage chunk.
+    let (code, body) = post_json(
+        addr,
+        "/v1/completions",
+        r#"{"prompt":"hello","stream":true,"stream_options":{"include_usage":true}}"#,
+    )
+    .await;
+    assert_eq!(code, 200);
+    let data_lines: Vec<&str> = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .collect();
+    assert_eq!(data_lines.last().copied(), Some("[DONE]"));
+    let usage_chunk: serde_json::Value =
+        serde_json::from_str(data_lines[data_lines.len() - 2]).unwrap();
+    assert_eq!(usage_chunk["choices"].as_array().unwrap().len(), 0);
+    assert_eq!(usage_chunk["usage"]["prompt_tokens"], 5);
+    assert_eq!(usage_chunk["usage"]["completion_tokens"], 2);
+    assert_eq!(usage_chunk["usage"]["total_tokens"], 7);
+    let finish_chunk: serde_json::Value =
+        serde_json::from_str(data_lines[data_lines.len() - 3]).unwrap();
+    assert_eq!(finish_chunk["choices"][0]["finish_reason"], "stop");
+    assert!(finish_chunk.get("usage").is_none());
+
+    // /v1/completions streaming with include_usage=false omits the usage chunk.
+    let (code, body) = post_json(
+        addr,
+        "/v1/completions",
+        r#"{"prompt":"hello","stream":true,"stream_options":{"include_usage":false}}"#,
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(!body.contains(r#""usage""#));
+
+    // /v1/chat/completions streaming with stream_options.include_usage=true emits final usage chunk.
+    let (code, body) = post_json(
+        addr,
+        "/v1/chat/completions",
+        r#"{"messages":[{"role":"user","content":"hi"}],"stream":true,"stream_options":{"include_usage":true}}"#,
+    )
+    .await;
+    assert_eq!(code, 200);
+    let chat_lines: Vec<&str> = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .collect();
+    assert_eq!(chat_lines.last().copied(), Some("[DONE]"));
+    let chat_usage: serde_json::Value =
+        serde_json::from_str(chat_lines[chat_lines.len() - 2]).unwrap();
+    assert_eq!(chat_usage["choices"].as_array().unwrap().len(), 0);
+    assert_eq!(chat_usage["usage"]["prompt_tokens"], 5);
+    assert_eq!(chat_usage["usage"]["completion_tokens"], 1);
+    assert_eq!(chat_usage["usage"]["total_tokens"], 6);
+    let chat_finish: serde_json::Value =
+        serde_json::from_str(chat_lines[chat_lines.len() - 3]).unwrap();
+    assert_eq!(chat_finish["choices"][0]["finish_reason"], "stop");
+    assert!(chat_finish.get("usage").is_none());
+
+    // /v1/chat/completions streaming without stream_options omits usage.
+    let (code, body) = post_json(
+        addr,
+        "/v1/chat/completions",
+        r#"{"messages":[{"role":"user","content":"hi"}],"stream":true}"#,
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(!body.contains(r#""usage""#));
+
     server.abort();
 }

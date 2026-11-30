@@ -23,6 +23,12 @@ impl StopParam {
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct StreamOptions {
+    #[serde(default)]
+    pub include_usage: bool,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CompletionRequest {
     pub model: Option<String>,
@@ -38,6 +44,7 @@ pub struct CompletionRequest {
     pub ignore_eos: bool,
     #[serde(default)]
     pub stream: bool,
+    pub stream_options: Option<StreamOptions>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -61,6 +68,7 @@ pub struct ChatCompletionRequest {
     pub ignore_eos: bool,
     #[serde(default)]
     pub stream: bool,
+    pub stream_options: Option<StreamOptions>,
     pub chat_template_kwargs: Option<ChatTemplateKwargs>,
 }
 
@@ -167,6 +175,8 @@ pub struct ChatCompletionChunk {
     pub created: u64,
     pub model: String,
     pub choices: Vec<ChatStreamChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<UsageResponse>,
 }
 
 #[derive(Debug, Serialize)]

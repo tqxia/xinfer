@@ -92,8 +92,8 @@ context ceiling, and refuses existing output files.
 - `xinfer_aoti`: batch-one greedy generation from token IDs, stopping at EOS or
   `--max-output-tokens` and refusing occupied output/trace paths.
 - `xinfer_serve`: OpenAI-compatible HTTP/SSE server (`/health`, `/ready`,
-  `/v1/models`, `/v1/completions`, `/v1/chat/completions`) built when
-  `XINFER_BUILD_SERVER=ON`.
+  `/metrics`, `/v1/models`, `/v1/completions`, `/v1/chat/completions`, including
+  `stream_options.include_usage`) built when `XINFER_BUILD_SERVER=ON`.
 - `xinfer_benchmark` (`tools/benchmark/native/`, `XINFER_BUILD_BENCHMARK=ON`):
   fixed-token prefill/decode timing and memory measurements (consumes all
   supplied tokens, including EOS).
@@ -174,7 +174,7 @@ kernel tests run separately with their own output/state bounds.
 ## Benchmark HF and native AOTI
 
 `python -m tools.benchmark` dispatches by package `model_type` and supports
-`run`, `compare` and `check-idle`:
+`run`, `compare`, `serve` and `check-idle`:
 
 ```bash
 "$PY" -m tools.benchmark run   --packages artifacts/qwen3-flash --output artifacts/benchmark-new
@@ -213,3 +213,21 @@ rounds by default (`--native` selects a custom benchmark binary). Inspect
 per-workload and per-round results, use an identical-bundle A/A check when noise
 is uncertain, keep profiler runs separate from unprofiled timings, and validate
 accuracy independently on the same bundles.
+
+## Benchmark concurrent serving (`xinfer_serve`)
+
+```bash
+"$PY" -m tools.benchmark serve \
+  --packages artifacts/qwen35/0.8b/text-bundled \
+  --output artifacts/serve-benchmark-new \
+  --concurrencies 1 2 4 8 --prompt-tokens 128 --output-tokens 64
+```
+
+`serve` checks idle GPU boundaries, launches `xinfer_serve` with
+`CUDA_VISIBLE_DEVICES` isolated from Python, calibrates a deterministic prompt
+to `--prompt-tokens`, sweeps concurrent streaming requests with
+`stream_options.include_usage=true` and `ignore_eos=true`, and records TTFT,
+TPOT, ITL, E2E latency, output tok/s, GPU telemetry (`gpu.csv`), and
+`/metrics` step/batching/interior-hole deltas per concurrency level. Pass
+multiple `--output-tokens` values (for example `--output-tokens 32 96 48 128`)
+to exercise heterogeneous completion lengths and slot-span holes.

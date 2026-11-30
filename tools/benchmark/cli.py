@@ -14,6 +14,7 @@ from tools.benchmark.common import (
     validate_comparison,
     wait_idle,
 )
+from tools.benchmark.serve import run_serve_benchmark
 
 
 def model_hooks(model_type):
@@ -106,6 +107,23 @@ def build_parser():
             action="store_true",
             help="Functional harness checks only; timings are provisional",
         )
+    serve = commands.add_parser(
+        "serve", help="Benchmark concurrent HTTP/SSE serving on xinfer_serve"
+    )
+    serve.add_argument("--packages", type=Path, required=True)
+    serve.add_argument("--native", type=Path)
+    serve.add_argument("--output", type=Path, required=True)
+    serve.add_argument("--gpu", help=gpu_help)
+    serve.add_argument("--concurrencies", type=int, nargs="+", default=[1, 2, 4, 8])
+    serve.add_argument("--prompt-tokens", type=int, default=128)
+    serve.add_argument("--output-tokens", type=int, nargs="+", default=[64])
+    serve.add_argument("--waves", type=int, default=3)
+    serve.add_argument("--warmup", type=int, default=2)
+    serve.add_argument(
+        "--allow-busy",
+        action="store_true",
+        help="Functional harness checks only; timings are provisional",
+    )
     return parser
 
 
@@ -122,5 +140,7 @@ def main(argv=None):
         check_idle(args)
     elif args.command == "worker":
         eager_worker(args, model_hooks(args.model_type).eager_loader(), "hf")
+    elif args.command == "serve":
+        run_serve_benchmark(args)
     else:
         run(args)
