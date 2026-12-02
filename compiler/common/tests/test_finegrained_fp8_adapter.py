@@ -184,7 +184,7 @@ class FP8Projection(unittest.TestCase):
                 ref = kernel.matmul_2d(x, fp8_weight, fp32_scale, [128, 128], output_dtype=x.dtype)
                 self.assertTrue(bits_equal(linear(x, fp8_weight, fp32_scale).cpu(), ref.cpu()), key)
 
-            def entry(kind, staging):
+            def entry(kind):
                 batch = torch.export.Dim("batch", min=1, max=8)
                 shape = {0: batch}
                 if kind == "prefill":

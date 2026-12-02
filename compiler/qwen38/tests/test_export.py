@@ -43,21 +43,18 @@ class ExportFrontend(unittest.TestCase):
             for optimize in (False, True):
                 original = HFFP8Linear(128, 256, block_size=(128, 128), has_bias=False)
                 model = torch.nn.Sequential(original)
-                exported = Mock(range_constraints={})
-                exported.graph.nodes = []
-                exported.graph_module.print_readable.return_value = "graph"
-                packing = dict(groups=[], linear_calls_before=0, linear_calls_after=0)
+                exported = Mock()
 
                 def export_graph(adapted, kind, capacity):
                     self.assertIs(adapted, model)
                     self.assertIs(type(adapted[0]), FP8Linear)
                     self.assertIs(adapted[0].weight, original.weight)
                     self.assertIs(adapted[0].weight_scale_inv, original.weight_scale_inv)
-                    return exported, packing
+                    return exported
 
                 def compile_entries(output, prepare_entry, **options):
                     for kind in ("prefill", "decode"):
-                        actual = prepare_entry(kind, root)
+                        actual = prepare_entry(kind)
                         self.assertIs(actual, exported)
                     self.assertIs(options["metadata"](), metadata.return_value)
 
@@ -106,9 +103,8 @@ class ExportFrontend(unittest.TestCase):
                 compile_pair.assert_called_once()
                 arguments, options = compile_pair.call_args
                 self.assertEqual(arguments[0], root / "bundle")
-                self.assertIs(arguments[1].func, shared.export_entry)
+                self.assertIs(arguments[1].func, export.export_step)
                 self.assertEqual(arguments[1].keywords["capacity"], 1024)
-                self.assertIs(arguments[1].keywords["step_exporter"], export.export_step)
                 self.assertEqual(options["identity"], dict(model="qwen3.8", checkpoint=checkpoint))
                 expected = {"emulate_precision_casts": True}
                 if optimize:

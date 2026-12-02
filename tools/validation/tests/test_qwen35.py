@@ -286,7 +286,7 @@ class ValidationStages(unittest.TestCase):
             self.assertIs(original, self.original)
             self.assertEqual(self.events[0], "adapter")
             self.events.append(kind)
-            return exported[kind], {}
+            return exported[kind]
 
         self.export_step.side_effect = export_entry
         self.check_eager(self.begin(), functions)
@@ -391,7 +391,7 @@ class BatchFrontend(unittest.TestCase):
                 reference.assert_called_once_with(hf, [dict(shape=[1, 1])], 1024)
                 self.assertEqual(
                     eager.call_args.args[0],
-                    dict.fromkeys(("prefill", "decode"), step.return_value[0].module.return_value),
+                    dict.fromkeys(("prefill", "decode"), step.return_value.module.return_value),
                 )
                 self.assertIs(eager.call_args.kwargs["owner"], adapted)
 

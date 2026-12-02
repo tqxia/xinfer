@@ -254,7 +254,7 @@ class Suite:
 
             install_delta(model)
             functions = {
-                kind: self.step_exporter(model, kind, self.capacity)[0].module()
+                kind: self.step_exporter(model, kind, self.capacity).module()
                 for kind in ("prefill", "decode")
             }
             yield Stage(

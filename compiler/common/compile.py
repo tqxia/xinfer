@@ -161,7 +161,7 @@ def _compile_entry(
 ):
     """Finish one graph before exporting the next, retaining only CPU tensors."""
     export_start = time.perf_counter()
-    exported = export_entry(kind, directory)
+    exported = export_entry(kind)
     export_seconds = time.perf_counter() - export_start
     compiled_path = directory / f"{kind}.pt2"
     options = {**inductor_configs, **SHARED_WEIGHT_OPTIONS}
@@ -217,11 +217,10 @@ def compile_shared(
 ):
     """Compile both entries and publish one complete shared-weight bundle.
 
-    export_entry(kind, staging_directory) returns an ExportedProgram. Graph dumps
-    and other auxiliary files can be written to staging_directory. Each graph is
-    compiled and its constants copied to the CPU pool before the next graph is
-    exported. The archive is saved once, then entry and archive checksums are
-    recorded in metadata.json. Only the completed directory is exposed to readers.
+    export_entry(kind) returns an ExportedProgram. Each graph is compiled and
+    its constants copied to the CPU pool before the next graph is exported. The
+    archive is saved once, then entry and archive checksums are recorded in
+    metadata.json. Only the completed directory is exposed to readers.
     """
     directory = Path(directory)
     require(

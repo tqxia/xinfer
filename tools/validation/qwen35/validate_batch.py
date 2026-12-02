@@ -100,7 +100,7 @@ def validate_python(args, meta, *, selected_groups=None):
         adapted = load_model(args.model_dir)
         install_delta(adapted)
         functions = {
-            kind: export_step(adapted, kind, meta["cache_length"])[0].module()
+            kind: export_step(adapted, kind, meta["cache_length"]).module()
             for kind in ("prefill", "decode")
         }
         return ExplicitRuntime(

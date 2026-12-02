@@ -63,11 +63,11 @@ def export_step(model, kind, capacity=None):
     with symbolic_config.patch(backed_size_oblivious=True), cleanup_export_globals():
         exported = torch.export.export(ModelStep(model), inputs, strict=True, dynamic_shapes=shapes)
     exported.validate()
-    packing = pack_linears(exported)
+    pack_linears(exported)
     if kind == "decode":
         projections = replace_projection_gemv(exported)
         print(json.dumps(dict(event="decoder_projection_gemv", **projections)), flush=True)
-    return exported, packing
+    return exported
 
 
 def bundle_metadata(model, checkpoint, capacity, model_type="qwen35"):
@@ -83,25 +83,6 @@ def bundle_metadata(model, checkpoint, capacity, model_type="qwen35"):
         eos_token_ids=model.generation_config.eos_token_id,
         state=state_specs(model.config, capacity, batch_size=MAX_BATCH_SIZE),
     )
-
-
-def export_entry(kind, staging_directory, *, model, capacity, step_exporter):
-    exported, packing = step_exporter(model, kind, capacity)
-    (staging_directory / f"{kind}.packing.json").write_text(json.dumps(packing, indent=2) + "\n")
-    print(
-        f"Packed {len(packing['groups'])} groups: "
-        f"{packing['linear_calls_before']} -> {packing['linear_calls_after']} linear calls",
-        flush=True,
-    )
-    (staging_directory / f"{kind}.graph.txt").write_text(
-        exported.graph_module.print_readable(print_output=False) + "\n"
-    )
-    print(
-        f"Exported {kind}: {len(list(exported.graph.nodes))} nodes; "
-        f"ranges {exported.range_constraints}",
-        flush=True,
-    )
-    return exported
 
 
 def export_model(
@@ -124,18 +105,13 @@ def export_model(
     options = {"emulate_precision_casts": True}
     if enable_inductor_optimization:
         options.update(combo_kernels=True, benchmark_combo_kernel=True)
-    prepare_entry = partial(
-        export_entry,
-        model=model,
-        capacity=capacity,
-        step_exporter=export_step if step_exporter is None else step_exporter,
-    )
+    step = export_step if step_exporter is None else step_exporter
     with torch.inference_mode(), symbolic_config.patch(backed_size_oblivious=True):
         load_attention_ops()
         load_deltanet_ops()
         compile_shared(
             output,
-            prepare_entry,
+            partial(step, model, capacity=capacity),
             identity=dict(
                 model={"qwen35": "qwen3.5", "qwen38": "qwen3.8"}[model_type], checkpoint=checkpoint
             ),

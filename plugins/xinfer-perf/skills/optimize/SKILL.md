@@ -70,8 +70,8 @@ the candidate with the best expected return for the remaining budget.
    - Do not commit or push without explicit user instruction.
 3. **Export and fast-screen.** Build required native ops if touched, export to a
    fresh output directory at the baseline's compiled capacity, and confirm the
-   intended change actually reached the `.pt2` (`*.graph.txt`, export logs,
-   `.wrapper.cpp` — see [references/profiling.md](references/profiling.md#inspecting-compiled-packages)).
+   intended change actually reached the `.pt2` (export logs, `.wrapper.cpp` —
+   see [references/profiling.md](references/profiling.md#inspecting-compiled-packages)).
    - Run affected unit/operator tests and a quick native timing screen so
      non-improving candidates fail fast before paying for full HF validation.
 4. **Validate and paired benchmark** (required before keeping any candidate).

@@ -36,9 +36,9 @@ by AOTI. See the [attention guide](docs/flash-attention.md).
 Each deployment bundle contains `prefill.pt2`, `decode.pt2`,
 `weights.safetensors`, `metadata.json`, and bundled tokenizer files
 (`tokenizer.json`, `tokenizer_config.json`, optional `chat_template.jinja`).
-Graph dumps and build logs are export diagnostics. Deploy the complete bundle
-with matching LibTorch/CUDA; see [package metadata](docs/package-metadata.md)
-and [runtime installation](environments/README.md#install-and-relocate-the-runtime).
+Deploy the complete bundle with matching LibTorch/CUDA; see
+[package metadata](docs/package-metadata.md) and
+[runtime installation](environments/README.md#install-and-relocate-the-runtime).
 
 ## Runtime architecture
 

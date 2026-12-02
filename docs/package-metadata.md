@@ -38,8 +38,7 @@ while keeping distinct `model_type` and shared-archive `identity.model` values
 (`qwen3`, `qwen3.5` or `qwen3.8`). Fixed compiler invariants
 (`backed_size_oblivious=True`, TF32 disabled, `emulate_precision_casts=True`,
 weightless AOTI compilation) live in code rather than `metadata.json`; compiler
-options, pass counts and timings are emitted as export logs, while graph dumps
-and packing reports are separate export diagnostics.
+options, pass counts and timings are emitted as export logs.
 
 ## Capacity and state
 

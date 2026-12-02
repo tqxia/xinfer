@@ -66,9 +66,7 @@ class ExportContextLength(unittest.TestCase):
                 )
                 self.assertEqual(compile_pair.call_args.kwargs["metadata"].args[-1], "qwen35")
                 self.assertEqual(compile_pair.call_args.kwargs["identity"]["model"], "qwen3.5")
-                self.assertIs(
-                    compile_pair.call_args.args[1].keywords["step_exporter"], export.export_step
-                )
+                self.assertIs(compile_pair.call_args.args[1].func, export.export_step)
 
     def test_workflow_errors_are_not_converted_to_cli_usage_errors(self):
         with (
@@ -165,8 +163,10 @@ class ExportGraph(unittest.TestCase):
     def test_production_export_uses_native_deltanet_attention_and_inplace_state(self):
         for kind in ("prefill", "decode"):
             with self.subTest(kind=kind):
-                exported, packing = export.export_step(self.model, kind, capacity=512)
-                self.assertGreater(packing["saved_linears"], 0)
+                exported = export.export_step(self.model, kind, capacity=512)
+                self.assertTrue(
+                    any(name.startswith("_packed_linear_") for name in exported.state_dict)
+                )
                 self.assertFalse(exported.graph_signature.buffers_to_mutate)
                 self.assertEqual(
                     len(exported.run_decompositions({}).graph_signature.user_inputs_to_mutate),

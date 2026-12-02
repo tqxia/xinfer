@@ -274,7 +274,7 @@ class PackagePreflight(unittest.TestCase):
                     ):
                         compile_shared(
                             destination,
-                            lambda *_: None,
+                            lambda _kind: None,
                             identity=dict(model="test"),
                             inductor_configs={},
                         )

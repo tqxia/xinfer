@@ -119,8 +119,7 @@ CPU `cu_query` with no device sync:
 - **Linear packing (`compiler/common/passes/pack_linears.py`):** combines
   bias-free frozen linears sharing an input (skipping tied/shared/trainable
   weights). On 0.8B, 48 groups reduce 187 linear calls to 97 across DeltaNet
-  inputs, MLP gate/up and attention QKV. Packing maps are written to
-  `{prefill,decode}.packing.json`.
+  inputs, MLP gate/up and attention QKV.
 - **Decode GEMV (`compiler/common/passes/projection_gemv.py`):** replaces five
   profiled 0.8B BF16 decoder linear geometries on dynamic small-batch
   (`B=1..8`, `T=1`) decode graphs with a packaged Triton kernel (4 rows/program

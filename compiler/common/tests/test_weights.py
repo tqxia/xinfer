@@ -51,17 +51,15 @@ def inputs(rows):
     return torch.arange(rows * 6, dtype=torch.bfloat16).reshape(rows, 6) / 8
 
 
-def export_entry(model, kind, directory):
-    exported = torch.export.export(model, (inputs(1 if kind == "decode" else 3),))
-    (directory / f"{kind}.graph.txt").write_text(exported.graph_module.code)
-    return exported
+def export_entry(model, kind):
+    return torch.export.export(model, (inputs(1 if kind == "decode" else 3),))
 
 
 def compile_bundle(model, directory, identity):
     with torch.inference_mode():
         return compile_shared(
             directory,
-            lambda kind, stage: export_entry(model, kind, stage),
+            lambda kind: export_entry(model, kind),
             identity=identity,
             inductor_configs={"emulate_precision_casts": True},
             metadata=dict(marker="preserved metadata"),
@@ -152,7 +150,6 @@ class SharedWeightBundle(unittest.TestCase):
             self.assertEqual(
                 bundle_meta["entries"][kind]["sha256"], sha256(self.bundle / (kind + ".pt2"))
             )
-            self.assertTrue((self.bundle / (kind + ".graph.txt")).is_file())
         read_shared_weight_manifest(self.bundle, self.contract)
         directory = self.copy_bundle()
         (directory / "weights.json").write_text("unused old sidecar")
@@ -224,8 +221,8 @@ class SharedWeightBundle(unittest.TestCase):
             )
             return real_compile(*args, **kwargs)
 
-        def prepare(kind, stage):
-            return export_entry(self.model, kind, stage)
+        def prepare(kind):
+            return export_entry(self.model, kind)
 
         with (
             torch.inference_mode(),
@@ -286,11 +283,10 @@ class SharedWeightBundle(unittest.TestCase):
         directory.mkdir()
         kinds = []
 
-        def prepare(kind, stage):
+        def prepare(kind):
             kinds.append(kind)
-            self.assertNotEqual(stage, directory)
             self.assertEqual(list(directory.iterdir()), [])
-            return export_entry(self.model, kind, stage)
+            return export_entry(self.model, kind)
 
         with torch.inference_mode():
             compile_shared(directory, prepare, identity=self.identity, inductor_configs={})
@@ -311,9 +307,9 @@ class SharedWeightBundle(unittest.TestCase):
                     before = set(root.iterdir())
                     kinds = []
 
-                    def prepare(kind, stage):
+                    def prepare(kind):
                         kinds.append(kind)
-                        return export_entry(self.model, kind, stage)
+                        return export_entry(self.model, kind)
 
                     def fail_metadata():
                         raise RuntimeError("decode metadata failed")
@@ -359,9 +355,7 @@ class SharedWeightBundle(unittest.TestCase):
         ):
             compile_shared(
                 directory,
-                lambda kind, stage: export_entry(
-                    changed if kind == "decode" else self.model, kind, stage
-                ),
+                lambda kind: export_entry(changed if kind == "decode" else self.model, kind),
                 identity=self.identity,
                 inductor_configs={},
             )

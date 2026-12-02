@@ -77,9 +77,8 @@ ncu --import "$NCU_CAPTURE.ncu-rep" --page raw --csv > "$NCU_CAPTURE.csv"
 Always confirm that an intended pass or kernel rewrite reached the measured
 artifact and did not silently alter unrelated kernels:
 
-- Check export logs (`decoder_projection_gemv` `replaced > 0`, `Packed ...`
-  counts, `compile_options`, `compiled`) and staged `*.graph.txt` /
-  `*.packing.json` files.
+- Check export logs (`decoder_projection_gemv` `replaced > 0`,
+  `compile_options`, `compiled`).
 - Inspect the `.pt2` zip archive (`unzip -l decode.pt2`) and its `*.wrapper.cpp`
   to verify generated kernel calls, launch configs, and C-shim linkage.
 - When a graph rewrite changes kernel names, Inductor may miss retained tuning

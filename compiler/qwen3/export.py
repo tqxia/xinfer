@@ -76,14 +76,6 @@ def bundle_metadata(model, checkpoint, capacity):
     )
 
 
-def export_entry(kind, staging_directory, *, step, capacity):
-    exported = export_step(step, kind, capacity)
-    # Text dumps expose mutation/shape behavior without another copy of the weights.
-    (staging_directory / f"{kind}.graph.txt").write_text(exported.graph_module.code)
-    print(f"Exported {kind}; compiling...", flush=True)
-    return exported
-
-
 def export_model(*, model_dir, output, max_context_length=None):
     """Load one adapted model and publish its paired shared-weight bundle."""
     model_dir, output = Path(model_dir), Path(output)
@@ -95,11 +87,10 @@ def export_model(*, model_dir, output, max_context_length=None):
     checkpoint = read_json(model_dir / MODEL_MANIFEST_NAME)
     # Retain BF16 cast boundaries; fused arithmetic can still differ from eager.
     options = {"emulate_precision_casts": True}
-    prepare_entry = partial(export_entry, step=step, capacity=capacity)
     with torch.inference_mode(), symbolic_config.patch(backed_size_oblivious=True):
         compile_shared(
             output,
-            prepare_entry,
+            partial(export_step, step, capacity=capacity),
             identity=dict(model="qwen3", checkpoint=checkpoint),
             inductor_configs=options,
             metadata=partial(bundle_metadata, model, checkpoint, capacity),
