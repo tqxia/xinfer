@@ -38,10 +38,21 @@ class QuantizationConfig(unittest.TestCase):
             weight_block_size=[128, 128],
         )
         validate_quantization(quantization)
+        validate_quantization(
+            dict(
+                quant_method="fp8",
+                activation_scheme="dynamic",
+                weight_per_tensor=False,
+                act_per_tensor=False,
+                weight_block_size=[128, 128],
+            )
+        )
         for field, value in (
             ("fmt", "e5m2"),
             ("activation_scheme", "static"),
             ("weight_block_size", [64, 128]),
+            ("weight_per_tensor", True),
+            ("act_per_tensor", True),
             ("dequantize", True),
         ):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "dynamic E4M3"):
@@ -204,3 +215,48 @@ class FP8Projection(unittest.TestCase):
             for key, x in samples.items():
                 function = pool.load("decode" if key[1] == 1 else "prefill")
                 self.assertTrue(bits_equal(function(x).cpu(), expected[key]), key)
+
+
+@unittest.skipUnless(torch.cuda.is_available(), "CUDA is required")
+class FP8GroupedExperts(unittest.TestCase):
+    @torch.inference_mode()
+    def test_grouped_experts_match_upstream_kernel_bitwise_and_export_dynamically(self):
+        from compiler.common.kernels.gemm.finegrained_fp8 import _grouped, experts
+
+        torch.set_num_threads(1)
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        torch.manual_seed(35)
+        kernel = load_fp8_kernels(grouped=True)
+        num_experts, hidden, inter, top_k = 8, 256, 128, 2
+        gate_up = torch.randn(num_experts, 2 * inter, hidden, device="cuda").to(torch.float8_e4m3fn)
+        gate_up_s = torch.full((num_experts, 2, 2), 0.02, device="cuda", dtype=torch.bfloat16)
+        down = torch.randn(num_experts, hidden, inter, device="cuda").to(torch.float8_e4m3fn)
+        down_s = torch.full((num_experts, 2, 1), 0.03, device="cuda", dtype=torch.bfloat16)
+
+        for rows in (1, 2, 8, 33, 128):
+            with self.subTest(rows=rows):
+                x = torch.randn(rows, hidden, device="cuda", dtype=torch.bfloat16)
+                scores = torch.randn(rows, num_experts, device="cuda", dtype=torch.bfloat16)
+                weights, ids = torch.topk(torch.softmax(scores.float(), dim=-1), top_k, dim=-1)
+                weights = (weights / weights.sum(dim=-1, keepdim=True)).to(torch.bfloat16)
+                sorted_ids, perm = torch.sort(ids.reshape(-1))
+                selected = x[perm // top_k]
+                counts = torch.histc(sorted_ids.int(), bins=num_experts, min=0, max=num_experts - 1)
+                offsets = torch.cumsum(counts, dim=0, dtype=torch.int32)
+                ref_gu = kernel.matmul_grouped(
+                    selected, gate_up, gate_up_s, offsets, counts, [128, 128], output_dtype=x.dtype
+                )
+                act_gu = _grouped(selected, gate_up, gate_up_s, offsets, counts)
+                self.assertTrue(bits_equal(act_gu.cpu(), ref_gu.cpu()))
+                g, u = ref_gu.chunk(2, dim=-1)
+                act = (torch.nn.functional.silu(g) * u).contiguous()
+                ref_dn = kernel.matmul_grouped(
+                    act, down, down_s, offsets, counts, [128, 128], output_dtype=x.dtype
+                )
+                weighted = ref_dn * weights.reshape(-1)[perm, None]
+                inv = torch.empty_like(perm)
+                inv[perm] = torch.arange(perm.numel(), device="cuda")
+                expected = weighted[inv].view(rows, top_k, hidden).sum(dim=1)
+                actual = experts(x, ids, weights, gate_up, gate_up_s, down, down_s)
+                self.assertTrue(bits_equal(actual.cpu(), expected.cpu()))

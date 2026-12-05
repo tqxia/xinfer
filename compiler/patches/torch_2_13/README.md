@@ -26,8 +26,21 @@ register `output_graph.cleanups` on `CleanupManager`, preventing strict
 `torch.export.export(..., strict=True)` from pinning `__compiled_fn_*`
 references to exported parameters in `torch._dynamo.functional_export.__dict__`.
 `compiler.qwen35.export` applies `cleanup_export_globals()` around strict export
-calls for Qwen3.5 and Qwen3.8.
+calls for Qwen3.5, Qwen3.5-MoE and Qwen3.8.
 
 ```bash
 CUDA_VISIBLE_DEVICES='' "$PY" -m unittest compiler.patches.torch_2_13.tests.test_export_cleanup
+```
+
+## Triton read-dependency DAG memoization
+
+[`triton_access.py`](triton_access.py) patches
+`torch._higher_order_ops.triton_kernel_wrap.analyze_kernel_access` so read-only
+intermediate traversal deduplicates visited nodes without altering write counts
+or epilogue fusion eligibility. `compiler.qwen35_moe.export` applies
+`memoize_triton_reads()` during compilation to avoid exponential read-DAG walks
+on the grouped FP8 MoE kernel across 40 layers.
+
+```bash
+CUDA_VISIBLE_DEVICES='' "$PY" -m unittest compiler.patches.torch_2_13.tests.test_triton_access
 ```

@@ -44,6 +44,7 @@ pub const METADATA_FIELDS: [&str; 13] = [
 pub enum ModelType {
     Qwen3,
     Qwen35,
+    Qwen35Moe,
     Qwen38,
 }
 
@@ -52,6 +53,7 @@ impl ModelType {
         match self {
             Self::Qwen3 => "qwen3",
             Self::Qwen35 => "qwen35",
+            Self::Qwen35Moe => "qwen35_moe",
             Self::Qwen38 => "qwen38",
         }
     }
@@ -60,6 +62,7 @@ impl ModelType {
         match value {
             "qwen3" => Ok(Self::Qwen3),
             "qwen35" => Ok(Self::Qwen35),
+            "qwen35_moe" => Ok(Self::Qwen35Moe),
             "qwen38" => Ok(Self::Qwen38),
             _ => Err(Error::new("Unsupported model type")),
         }
@@ -73,6 +76,7 @@ impl ModelType {
         match model {
             "qwen3" => Ok(Self::Qwen3),
             "qwen3.5" => Ok(Self::Qwen35),
+            "qwen3.5-moe" => Ok(Self::Qwen35Moe),
             "qwen3.8" => Ok(Self::Qwen38),
             _ => Err(Error::new(format!("Unsupported model identity: {model}"))),
         }
@@ -169,7 +173,10 @@ pub fn validate_metadata(metadata: &Value) -> Result<()> {
 
     let model_type = obj.get("model_type").and_then(Value::as_str);
     require(
-        matches!(model_type, Some("qwen3" | "qwen35" | "qwen38")),
+        matches!(
+            model_type,
+            Some("qwen3" | "qwen35" | "qwen35_moe" | "qwen38")
+        ),
         "Unsupported model type",
     )?;
 
@@ -476,7 +483,7 @@ impl Spec {
                     require(key.shape == value.shape, "K/V shapes differ")?;
                 }
             }
-            ModelType::Qwen35 | ModelType::Qwen38 => {
+            ModelType::Qwen35 | ModelType::Qwen35Moe | ModelType::Qwen38 => {
                 require(
                     !self.state.is_empty() && self.state.len().is_multiple_of(2),
                     "Invalid state count",

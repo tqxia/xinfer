@@ -34,9 +34,12 @@ def validate_shared_weights(directory, metadata):
             )
     manifest = read_shared_weight_manifest(directory, metadata["shared_weights"])
     if "model_type" in metadata:
-        model_type = {"qwen3": "qwen3", "qwen3.5": "qwen35", "qwen3.8": "qwen38"}.get(
-            manifest["identity"].get("model")
-        )
+        model_type = {
+            "qwen3": "qwen3",
+            "qwen3.5": "qwen35",
+            "qwen3.5-moe": "qwen35_moe",
+            "qwen3.8": "qwen38",
+        }.get(manifest["identity"].get("model"))
         require(model_type == metadata["model_type"], "Package model identity mismatch")
     return manifest
 
@@ -82,6 +85,7 @@ def validate_model_metadata(metadata):
     validators = {
         "qwen3": validate_qwen3_metadata,
         "qwen35": validate_qwen35_metadata,
+        "qwen35_moe": validate_qwen35_metadata,
         "qwen38": validate_qwen35_metadata,
     }
     validators[metadata["model_type"]](metadata)

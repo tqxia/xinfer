@@ -281,7 +281,7 @@ def build_parser(*, model_dir=TEXT_DIR, artifact_dir=ARTIFACT_DIR, description=_
 
 def preflight(args, *, expected_model_type=None):
     metadata = read_package_metadata(args.packages)
-    allowed = (expected_model_type,) if expected_model_type else ("qwen35", "qwen38")
+    allowed = (expected_model_type,) if expected_model_type else ("qwen35", "qwen35_moe", "qwen38")
     require(metadata["model_type"] in allowed, "Unsupported model type")
     validate_model_metadata(metadata)
     validate_shared_weights(args.packages, metadata)

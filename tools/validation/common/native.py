@@ -74,7 +74,7 @@ def run_native(binary, packages, output, cases, chats, metadata, *, state_keys=N
         native["loader_pairs"] == 1
         and native["no_python_library"]
         and native["attention_library"]
-        and (model not in ("qwen35", "qwen38") or native.get("deltanet_library")),
+        and (model not in ("qwen35", "qwen35_moe", "qwen38") or native.get("deltanet_library")),
         "Invalid native execution environment",
     )
     require(
@@ -200,7 +200,7 @@ def run_native(binary, packages, output, cases, chats, metadata, *, state_keys=N
             rows=list(logits),
             position=row["position"],
             state=_states(destination / f"{name}.states", specs, row["position"], compact)
-            if model in ("qwen35", "qwen38")
+            if model in ("qwen35", "qwen35_moe", "qwen38")
             else (),
         )
     return trace, native

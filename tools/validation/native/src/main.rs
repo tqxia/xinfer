@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::env;
 use std::ffi::{c_int, OsStr};
 use std::fs::{self, File};
-use std::io::{BufWriter, Read, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -370,6 +370,56 @@ fn parse_cases(manifest: CaseManifest, spec: &Spec, output: &Path) -> Result<Vec
     Ok(cases)
 }
 
+/// Writes newly created trace files while turning all-zero 64 KiB chunks into sparse file holes,
+/// matching `tools.validation.common.validation.write_trace` without altering any logical byte.
+struct SparseFileWriter {
+    file: File,
+    pending_zeros: u64,
+    pos: u64,
+}
+
+impl SparseFileWriter {
+    const CHUNK_BYTES: usize = 65_536;
+
+    fn new(file: File) -> Self {
+        Self {
+            file,
+            pending_zeros: 0,
+            pos: 0,
+        }
+    }
+}
+
+impl Write for SparseFileWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        for chunk in buf.chunks(Self::CHUNK_BYTES) {
+            if chunk.iter().all(|&b| b == 0) {
+                self.pending_zeros += chunk.len() as u64;
+                self.pos += chunk.len() as u64;
+            } else {
+                if self.pending_zeros > 0 {
+                    self.file
+                        .seek(SeekFrom::Current(self.pending_zeros as i64))?;
+                    self.pending_zeros = 0;
+                }
+                self.file.write_all(chunk)?;
+                self.pos += chunk.len() as u64;
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.pending_zeros > 0 {
+            self.file
+                .seek(SeekFrom::Current(self.pending_zeros as i64))?;
+            self.file.set_len(self.pos)?;
+            self.pending_zeros = 0;
+        }
+        self.file.flush()
+    }
+}
+
 fn snapshot(session: &Session) -> Result<Vec<Tensor>> {
     session.state().iter().map(Tensor::clone_tensor).collect()
 }
@@ -399,7 +449,10 @@ fn check_native_libraries(report: &mut ValidationReport, model_type: ModelType) 
 
     let mut attention = false;
     let mut deltanet = false;
-    let expect_deltanet = matches!(model_type, ModelType::Qwen35 | ModelType::Qwen38);
+    let expect_deltanet = matches!(
+        model_type,
+        ModelType::Qwen35 | ModelType::Qwen35Moe | ModelType::Qwen38
+    );
 
     for line in maps.lines() {
         require(
@@ -544,7 +597,7 @@ fn run_greedy_case(
     c: &Case,
     layout: TraceLayout,
     logits: &mut Option<BufWriter<File>>,
-    states: &mut Option<BufWriter<File>>,
+    states: &mut Option<SparseFileWriter>,
     row: &mut CaseReport,
 ) -> Result<()> {
     let ids = {
@@ -580,7 +633,7 @@ fn run_trace_case(
     output: &Path,
     persistent: &[usize],
     logits: &mut Option<BufWriter<File>>,
-    states: &mut Option<BufWriter<File>>,
+    states: &mut Option<SparseFileWriter>,
     row: &mut CaseReport,
 ) -> Result<()> {
     session.reset(c.fill)?;
@@ -674,7 +727,7 @@ fn run_trace_case(
 
         if layout.selected_states && c.state_steps.contains(&(step as i64)) {
             let ckpt_path = output.join(format!("{}.{}.states", c.name, step));
-            let mut ckpt = BufWriter::new(create_output_file(&ckpt_path)?);
+            let mut ckpt = SparseFileWriter::new(create_output_file(&ckpt_path)?);
             write_state(&mut ckpt, session, layout.compact, c.fill)?;
             ckpt.flush()
                 .map_err(|_| Error::new("Failed to write state checkpoint"))?;
@@ -690,7 +743,7 @@ fn run_trace_case(
 
     if session.spec().model_type == ModelType::Qwen3 && c.dump_cache && !layout.selected_states {
         let cache_path = output.join(format!("{}.kv.bf16", c.name));
-        let mut cache = BufWriter::new(create_output_file(&cache_path)?);
+        let mut cache = SparseFileWriter::new(create_output_file(&cache_path)?);
         for tensor in session.state() {
             write_tensor_bytes(&mut cache, tensor)?;
         }
@@ -723,7 +776,7 @@ fn run_case(
         None
     };
     let mut states = if !layout.separate_logits {
-        Some(BufWriter::new(create_output_file(
+        Some(SparseFileWriter::new(create_output_file(
             &output.join(format!("{}.states", c.name)),
         )?))
     } else {
@@ -902,5 +955,53 @@ fn main() -> ExitCode {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn sparse_file_writer_preserves_exact_bytes_and_creates_holes() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = env::temp_dir().join(format!(
+            "xinfer_sparse_test_{}_{}.bin",
+            std::process::id(),
+            nonce
+        ));
+
+        let mut expected = Vec::new();
+        expected.extend_from_slice(&[0u8; 256 * 1024]);
+        expected.extend_from_slice(&[1, 2, 3, 4, 5]);
+        expected.extend_from_slice(&[0u8; 512 * 1024]);
+        expected.extend_from_slice(&[9, 8, 7]);
+        expected.extend_from_slice(&[0u8; 256 * 1024]);
+
+        {
+            let mut writer = SparseFileWriter::new(create_output_file(&path).unwrap());
+            // Split across irregular boundaries and flush mid-stream with trailing zeros.
+            writer.write_all(&expected[..300_000]).unwrap();
+            writer.flush().unwrap();
+            writer.write_all(&expected[300_000..]).unwrap();
+            writer.flush().unwrap();
+        }
+
+        let meta = fs::metadata(&path).unwrap();
+        assert_eq!(meta.len(), expected.len() as u64);
+        assert!(
+            meta.blocks() * 512 < meta.len() / 2,
+            "expected sparse allocation, got {} allocated bytes for {} logical bytes",
+            meta.blocks() * 512,
+            meta.len()
+        );
+        let actual = fs::read(&path).unwrap();
+        assert_eq!(actual, expected);
+        let _ = fs::remove_file(&path);
     }
 }

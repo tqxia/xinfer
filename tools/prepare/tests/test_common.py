@@ -201,6 +201,7 @@ class PreparationCLI(unittest.TestCase):
             "Qwen/Qwen3-1.7B": "qwen3",
             "Qwen/Qwen3.5-0.8B": "qwen35",
             "Qwen/Qwen3.5-4B": "qwen35",
+            "Qwen/Qwen3.5-35B-A3B-FP8": "qwen35_moe",
             "Qwen/Qwen3.8-27B-FP8": "qwen38",
         }
         self.assertEqual(cli.MODELS, expected)

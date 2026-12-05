@@ -104,7 +104,7 @@ class NativeTraceContracts(unittest.TestCase):
                 stop="eos",
             )
             (destination / "chat.f32").write_bytes(raw(chat_logits))
-            if model in ("qwen35", "qwen38"):
+            if model in ("qwen35", "qwen35_moe", "qwen38"):
                 (destination / "chat.states").write_bytes(
                     b"".join(raw(tensor) for tensor in states(9))
                 )
@@ -115,7 +115,7 @@ class NativeTraceContracts(unittest.TestCase):
                 attention_library=True,
                 cases=[rows[case["name"]] for case in order],
             )
-            if model in ("qwen35", "qwen38"):
+            if model in ("qwen35", "qwen35_moe", "qwen38"):
                 report["deltanet_library"] = True
             if change_report is not None:
                 change_report(report)
@@ -151,7 +151,7 @@ class NativeTraceContracts(unittest.TestCase):
         self.assertTrue(bits_equal(trace.greedy["chat"]["rows"][0], chat_logits[0]))
 
     def test_hybrid_models_decode_every_teacher_state_and_greedy_final_state(self):
-        for model in ("qwen35", "qwen38"):
+        for model in ("qwen35", "qwen35_moe", "qwen38"):
             with self.subTest(model=model):
                 trace, _, logits, _, states = self.fixture(model)
                 self.assertEqual(set(trace.states), set(trace.logits))
@@ -171,7 +171,7 @@ class NativeTraceContracts(unittest.TestCase):
                     self.assertTrue(bits_equal(actual, expected))
 
     def test_qwen35_and_qwen38_require_deltanet_library_confirmation(self):
-        for model in ("qwen35", "qwen38"):
+        for model in ("qwen35", "qwen35_moe", "qwen38"):
             with (
                 self.subTest(model=model),
                 self.assertRaisesRegex(ValueError, "Invalid native execution environment"),
@@ -185,6 +185,8 @@ class NativeTraceContracts(unittest.TestCase):
             ("qwen35", "teacher.states"),
             ("qwen35", "chat.states"),
             ("qwen38", "teacher.states"),
+            ("qwen35_moe", "teacher.states"),
+            ("qwen35_moe", "chat.states"),
             ("qwen38", "chat.states"),
         ):
             for label, transform in (
@@ -201,7 +203,7 @@ class NativeTraceContracts(unittest.TestCase):
             ("extra", lambda report: report["cases"].append(dict(report["cases"][0]))),
             ("reordered", lambda report: report["cases"].reverse()),
         )
-        for model in ("qwen3", "qwen35", "qwen38"):
+        for model in ("qwen3", "qwen35", "qwen35_moe", "qwen38"):
             for name, change in changes:
                 with self.subTest(model=model, mutation=name):
                     with self.assertRaisesRegex(ValueError, "Native case coverage differs"):

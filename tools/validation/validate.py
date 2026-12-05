@@ -36,7 +36,7 @@ def prepare_validation(packages, model_dir, native):
     validate_model_metadata(metadata)
     validate_shared_weights(packages, metadata)
     load_packaged_attention_ops(packages)
-    if model_type in ("qwen35", "qwen38"):
+    if model_type in ("qwen35", "qwen35_moe", "qwen38"):
         load_packaged_deltanet_ops(packages)
     module = importlib.import_module(f"tools.validation.{model_type}.model")
     suite = module.Suite(model_dir or module.default_model_dir(metadata), metadata)

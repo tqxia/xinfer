@@ -170,6 +170,7 @@ class SharedWeightBundleContract(unittest.TestCase):
         for model, model_type in (
             ("qwen3", "qwen3"),
             ("qwen3.5", "qwen35"),
+            ("qwen3.5-moe", "qwen35_moe"),
             ("qwen3.8", "qwen38"),
         ):
             with self.subTest(model=model):
@@ -178,7 +179,12 @@ class SharedWeightBundleContract(unittest.TestCase):
                 self.assertEqual(validate_shared_weights(self.bundle, meta), self.manifest)
 
     def test_qwen35_and_qwen38_metadata_cannot_relabel_the_archive(self):
-        for archive_model, metadata_model in (("qwen3.5", "qwen38"), ("qwen3.8", "qwen35")):
+        for archive_model, metadata_model in (
+            ("qwen3.5", "qwen38"),
+            ("qwen3.8", "qwen35"),
+            ("qwen3.5", "qwen35_moe"),
+            ("qwen3.5-moe", "qwen35"),
+        ):
             with self.subTest(archive=archive_model, metadata=metadata_model):
                 self.write_archive(archive_model)
                 meta = self.model_metadata(metadata_model)

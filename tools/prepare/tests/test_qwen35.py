@@ -14,7 +14,7 @@ from safetensors.torch import load_file, save_file
 from compiler.common.artifacts import MODEL_MANIFEST_NAME, sha256
 from compiler.qwen35.config import TEXT_DIR
 from tools.prepare.qwen35 import MODEL_FILES
-from tools.prepare import cli, qwen35, qwen38, text_checkpoint
+from tools.prepare import cli, qwen35, qwen35_moe, qwen38, text_checkpoint
 
 MODEL_ID = "Qwen/Qwen3.5-0.8B"
 
@@ -26,16 +26,20 @@ class PreparedCheckpoint(unittest.TestCase):
     def source(self, directory, revision=None, *, text=True):
         revision = revision or self.frontend.REVISIONS[self.model_id]
         config = dict(text_config=dict(tie_word_embeddings=True))
-        fp8 = self.frontend is qwen38
+        fp8 = self.frontend in (qwen38, qwen35_moe)
         files = self.frontend.MODEL_FILES
+        if self.frontend is qwen35_moe:
+            config["model_type"] = "qwen3_5_moe"
+            config["text_config"]["model_type"] = "qwen3_5_moe_text"
         if fp8:
             config["text_config"]["tie_word_embeddings"] = False
             config["quantization_config"] = dict(
                 quant_method="fp8",
-                fmt="e4m3",
                 activation_scheme="dynamic",
                 weight_block_size=[128, 128],
             )
+            if self.frontend is qwen38:
+                config["quantization_config"]["fmt"] = "e4m3"
         (directory / "config.json").write_text(json.dumps(config))
         for name in files[1:]:
             (directory / name).write_text("fixture")

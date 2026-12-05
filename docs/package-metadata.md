@@ -17,7 +17,7 @@ implementation without separate version fields.
 
 | Fields | Meaning |
 | --- | --- |
-| `model_type` | Model family (`qwen3`, `qwen35` or `qwen38`) selecting runtime behavior |
+| `model_type` | Model family (`qwen3`, `qwen35`, `qwen35_moe` or `qwen38`) selecting runtime behavior |
 | `torch_version`, `cxx11_abi`, `cuda_compute_capability` | Runtime compatibility |
 | `cache_length`, `max_prefill_tokens` | Per-row context capacity and per-call prefill ceiling (`512`) |
 | `vocab_size`, `eos_token_ids` | Vocabulary upper bound and explicit EOS stop list |
@@ -32,10 +32,11 @@ Missing/unknown fields and retired aliases are rejected.
 and `shared_weights` from benchmark comparison (weights are compared by logical
 identity and source mappings separately).
 
-`model_type` dispatches package tools and runtime checks: `qwen35` and `qwen38`
-share hybrid state validation and calling convention in `runtime/core/src/spec.rs`
-while keeping distinct `model_type` and shared-archive `identity.model` values
-(`qwen3`, `qwen3.5` or `qwen3.8`). Fixed compiler invariants
+`model_type` dispatches package tools and runtime checks: `qwen35`, `qwen35_moe`
+and `qwen38` share hybrid state validation and calling convention in
+`runtime/core/src/spec.rs` while keeping distinct `model_type` and
+shared-archive `identity.model` values (`qwen3`, `qwen3.5`, `qwen3.5-moe` or
+`qwen3.8`). Fixed compiler invariants
 (`backed_size_oblivious=True`, TF32 disabled, `emulate_precision_casts=True`,
 weightless AOTI compilation) live in code rather than `metadata.json`; compiler
 options, pass counts and timings are emitted as export logs.
@@ -73,7 +74,7 @@ optional `allocated_batch_size` in `1..8` (default `8`; scalar `xinfer_aoti` and
   tuple of contiguous views into the active rows of allocated buffers.
 - **Flat AOTI inputs:** IDs, positions, ordered state tensors, `kv_lengths`,
   `query_lengths` (Qwen3-0.6B/1.7B: 56 state tensors / 60 inputs; Qwen3.5-0.8B:
-  48 / 52; Qwen3.5-4B: 64 / 68; Qwen3.8-27B-FP8: 128 / 132).
+  48 / 52; Qwen3.5-4B: 64 / 68; Qwen3.5-35B-A3B-FP8: 80 / 84; Qwen3.8-27B-FP8: 128 / 132).
 - **Padding and dispatch:** inputs are right-padded. A row starts with real
   tokens and may later consume 0–512 tokens per call (at least one row must be
   active). Width 1 invokes decode; widths 2–512 invoke prefill. Logits are BF16

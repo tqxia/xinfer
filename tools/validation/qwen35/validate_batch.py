@@ -134,7 +134,7 @@ def validate(args, *, expected_model_type=None):
         "Use a fresh validation output directory",
     )
     meta = read_package_metadata(args.packages)
-    allowed = (expected_model_type,) if expected_model_type else ("qwen35", "qwen38")
+    allowed = (expected_model_type,) if expected_model_type else ("qwen35", "qwen35_moe", "qwen38")
     require(meta["model_type"] in allowed, "Unsupported model type")
     validate_model_metadata(meta)
     validate_shared_weights(args.packages, meta)

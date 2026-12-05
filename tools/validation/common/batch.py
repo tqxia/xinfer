@@ -477,7 +477,9 @@ def validate_native(
         native["loader_pairs"] == 1
         and native["no_python_library"]
         and native["attention_library"]
-        and (model_type not in ("qwen35", "qwen38") or native.get("deltanet_library")),
+        and (
+            model_type not in ("qwen35", "qwen35_moe", "qwen38") or native.get("deltanet_library")
+        ),
         "Invalid native execution environment",
     )
     require(

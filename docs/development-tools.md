@@ -65,12 +65,13 @@ generation (`model_manifest.json`), verification, and offline tokenization for
 "$PY" -m tools.prepare download --model Qwen/Qwen3-1.7B
 "$PY" -m tools.prepare download --model Qwen/Qwen3.5-0.8B
 "$PY" -m tools.prepare download --model Qwen/Qwen3.5-4B
+"$PY" -m tools.prepare download --model Qwen/Qwen3.5-35B-A3B-FP8
 "$PY" -m tools.prepare download --model Qwen/Qwen3.8-27B-FP8
 ```
 
 Default output directories are `work/models/qwen3-{0.6b,1.7b}`,
-`work/qwen35/{0.8b,4b}/text`, and `work/qwen38/27b-fp8/text` (override with
-`--output` and `--cache-dir`). Qwen3.5 and Qwen3.8 extract text-only weights
+`work/qwen35/{0.8b,4b}/text`, `work/qwen35_moe/35b-a3b-fp8/text`, and
+`work/qwen38/27b-fp8/text` (override with `--output` or `--cache-dir`). Qwen3.5 and Qwen3.8 extract text-only weights
 into `text.safetensors` on CPU (`tools/prepare/text_checkpoint.py`). Existing
 output paths are refused, and directories publish only after verification.
 

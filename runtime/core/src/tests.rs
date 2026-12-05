@@ -250,7 +250,12 @@ fn state_rejects_bad_descriptors() {
 
 #[test]
 fn qwen38_identity_uses_shared_qwen35_state_rules() {
-    for kind in ["qwen35", "qwen38"] {
+    let cases = [
+        ("qwen35", "qwen3.5"),
+        ("qwen35_moe", "qwen3.5-moe"),
+        ("qwen38", "qwen3.8"),
+    ];
+    for (kind, id_str) in cases {
         let dir = TempDir::new(kind);
         let mut meta = base_metadata(512, kind);
         meta["state"] = json!([
@@ -264,25 +269,18 @@ fn qwen38_identity_uses_shared_qwen35_state_rules() {
         let model = Model::open(dir.path()).unwrap();
         assert_eq!(model.spec().model_type.as_str(), kind);
         assert_eq!(ModelType::parse(kind).unwrap(), model.spec().model_type);
-
-        let id_str = if kind == "qwen38" {
-            "qwen3.8"
-        } else {
-            "qwen3.5"
-        };
-        let other_str = if kind == "qwen38" {
-            "qwen3.5"
-        } else {
-            "qwen3.8"
-        };
         assert_eq!(
             ModelType::from_identity(&json!({ "model": id_str })).unwrap(),
             model.spec().model_type
         );
-        assert_ne!(
-            ModelType::from_identity(&json!({ "model": other_str })).unwrap(),
-            model.spec().model_type
-        );
+        for (other_kind, other_id) in cases {
+            if other_kind != kind {
+                assert_ne!(
+                    ModelType::from_identity(&json!({ "model": other_id })).unwrap(),
+                    model.spec().model_type
+                );
+            }
+        }
     }
 }
 

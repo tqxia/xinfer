@@ -196,7 +196,7 @@ def _run_python_aoti(suite, packages, cases, chats, specs, report, output):
         )
         lengths = (
             (2, 22, 64, 65, 96, 97, 98, 511, 512)
-            if suite.model_type in ("qwen35", "qwen38")
+            if suite.model_type in ("qwen35", "qwen35_moe", "qwen38")
             else (1, 2, 7, 128, 511, 512)
         )
         seed_case = next(
@@ -232,7 +232,7 @@ def _compare_native(
         exact=True,
         state_keys=suite.native_state_keys(cases),
         greedy_state_names={case["name"] for case in chats}
-        if suite.model_type in ("qwen35", "qwen38")
+        if suite.model_type in ("qwen35", "qwen35_moe", "qwen38")
         else set(),
     )
     report["native_bitwise"] = len(report["failures"]) == failure_start

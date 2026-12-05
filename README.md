@@ -9,7 +9,8 @@ explicit batch steps support dynamic batches of 1–8 with independent request
 lengths from the same bundle.
 
 Model frontends cover [Qwen3-0.6B / 1.7B](compiler/qwen3/README.md),
-[Qwen3.5-0.8B / 4B](compiler/qwen35/README.md) and
+[Qwen3.5-0.8B / 4B](compiler/qwen35/README.md),
+[Qwen3.5-35B-A3B-FP8](compiler/qwen35_moe/README.md) and
 [Qwen3.8-27B-FP8](compiler/qwen38/README.md) (text only). Target setup and
 builds are documented for [L20, PRO 5000 and GB10](environments/README.md).
 Numerical acceptance depends on the model, package and workload; see
@@ -73,7 +74,9 @@ from the bundle.
    venv (`environments/setup.sh`) and build compiler kernels and native binaries
    (`environments/build.sh`).
 2. Follow the [Qwen3](compiler/qwen3/README.md),
-   [Qwen3.5](compiler/qwen35/README.md) or [Qwen3.8](compiler/qwen38/README.md)
+   [Qwen3.5](compiler/qwen35/README.md),
+   [Qwen3.5-MoE](compiler/qwen35_moe/README.md) or
+   [Qwen3.8](compiler/qwen38/README.md)
    guide to prepare a checkpoint, export a bundle, and run `xinfer_aoti` or
    `xinfer_serve`. Use fresh output paths.
 3. Run [numerical and runtime validation](docs/development-tools.md#python-validation-tools)

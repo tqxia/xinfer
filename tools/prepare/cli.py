@@ -6,14 +6,14 @@ import json
 from pathlib import Path
 
 from compiler.common.artifacts import MODEL_MANIFEST_NAME, read_json, require
-from tools.prepare import qwen3, qwen35, qwen38
+from tools.prepare import qwen3, qwen35, qwen35_moe, qwen38
 from tools.prepare.common import encode_prompt, load_tokenizer, write_ids
 from compiler.common.context import model_context_limit
 
 
 MODELS = {
     model_id: module.__name__.rsplit(".", 1)[1]
-    for module in (qwen3, qwen35, qwen38)
+    for module in (qwen3, qwen35, qwen35_moe, qwen38)
     for model_id in module.REVISIONS
 }
 

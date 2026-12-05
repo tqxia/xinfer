@@ -1,5 +1,6 @@
 """AOT-compile Qwen3.5 text: dynamic prefill and decode with bundled native ops."""
 
+from contextlib import nullcontext
 from functools import partial
 import json
 from pathlib import Path
@@ -32,6 +33,8 @@ from compiler.common.kernels.gated_delta_net.deltanet import (
 )
 from compiler.qwen35.model import ModelStep, load_model, state_specs, zero_state
 from compiler.common.adapters.gated_delta_net import install_delta
+
+ARCHIVE_MODELS = {"qwen35": "qwen3.5", "qwen35_moe": "qwen3.5-moe", "qwen38": "qwen3.8"}
 
 
 def export_step(model, kind, capacity=None):
@@ -94,6 +97,7 @@ def export_model(
     model_type="qwen35",
     model_loader=None,
     step_exporter=None,
+    compile_context=None,
 ):
     """Load one adapted model and publish its paired shared-weight bundle."""
     model_dir, output = Path(model_dir), Path(output)
@@ -106,15 +110,14 @@ def export_model(
     if enable_inductor_optimization:
         options.update(combo_kernels=True, benchmark_combo_kernel=True)
     step = export_step if step_exporter is None else step_exporter
-    with torch.inference_mode(), symbolic_config.patch(backed_size_oblivious=True):
+    context = nullcontext if compile_context is None else compile_context
+    with torch.inference_mode(), symbolic_config.patch(backed_size_oblivious=True), context():
         load_attention_ops()
         load_deltanet_ops()
         compile_shared(
             output,
             partial(step, model, capacity=capacity),
-            identity=dict(
-                model={"qwen35": "qwen3.5", "qwen38": "qwen3.8"}[model_type], checkpoint=checkpoint
-            ),
+            identity=dict(model=ARCHIVE_MODELS[model_type], checkpoint=checkpoint),
             inductor_configs=options,
             metadata=partial(bundle_metadata, model, checkpoint, capacity, model_type),
             native_libraries=[attention_library(), deltanet_library()],
@@ -133,6 +136,7 @@ def main(
     model_type="qwen35",
     model_loader=None,
     step_exporter=None,
+    compile_context=None,
 ):
     parser = export_parser(description, model_dir=model_dir, output=output)
     parser.add_argument(
@@ -142,12 +146,15 @@ def main(
     )
     args = parser.parse_args(argv)
     try:
-        export_model(
+        kwargs = dict(
             **vars(args),
             model_type=model_type,
             model_loader=model_loader,
             step_exporter=step_exporter,
         )
+        if compile_context is not None:
+            kwargs["compile_context"] = compile_context
+        export_model(**kwargs)
     except ExportInputError as error:
         parser.error(str(error))
 

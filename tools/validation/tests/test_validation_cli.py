@@ -18,7 +18,7 @@ from tools.validation.common import pipeline
 
 class FrontendDispatch(unittest.TestCase):
     def test_package_type_selects_frontend_and_build_without_checkpoint_fallback(self):
-        for model_type in ("qwen3", "qwen35", "qwen38"):
+        for model_type in ("qwen3", "qwen35", "qwen35_moe", "qwen38"):
             with self.subTest(model_type=model_type), tempfile.TemporaryDirectory() as temporary:
                 bundle = bundle_metadata(model_type)
                 bundle["checkpoint"]["model"] = "Qwen/Qwen3.8-27B-FP8"
